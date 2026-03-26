@@ -22,7 +22,7 @@ jobs:
         id: docker_meta
         uses: crazy-max/ghaction-docker-meta@v1
         with:
-          images: shanebowyer/auth-mssql
+          images: metgovis/auth-mssql
           tag-sha: true
           tag-edge: false
           tag-latest: true

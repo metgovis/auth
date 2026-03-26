@@ -39,6 +39,15 @@
             "port": 9221,
             "localRoot": "${workspaceFolder}",
             "remoteRoot": "/"
+        },
+        {
+            "type": "node",
+            "request": "attach",
+            "name": "Attach to MetWeb",
+            "address": "localhost",
+            "port": 9229,
+            "localRoot": "${workspaceFolder}",
+            "remoteRoot": "/usr/src/app"
         }
     ]
 }

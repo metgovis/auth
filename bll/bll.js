@@ -2,6 +2,7 @@ const Q = require("q");
 const dal = require('../dal/dal');
 const tools = require('../lib/tools');
 const emails = require('../emails/emails');
+const ErrorResponse = require('../lib/error-response');
 
 var module = function () {
 	var bllApps = {
@@ -318,17 +319,72 @@ var module = function () {
 				'res': res
 			};
 
-			var password = tools.encryption.saltHashPassword(args.req.body.new);
-			args.password = {
-				'salt': password.salt,
-				'hash': password.hash
+			// MET-105: this PUT route is not covered by the token middleware, so the route checks
+			// the caller itself. The current password is always required. When a token is sent it
+			// must be valid, and the user id comes from it, not from the body.
+			const reject = (code, message) => {
+				var err = new ErrorResponse();
+				err.error.code = code;
+				err.error.errors[0].code = code;
+				err.error.errors[0].reason = message;
+				err.error.errors[0].message = message;
+				__responder.error(req, res, err);
 			};
 
+			var body = args.req.body || {};
+			body.header = body.header || {};
+
+			if (typeof (body.old) != 'string' || body.old.length == 0 || typeof (body.new) != 'string' || body.new.length == 0) {
+				return reject(400, 'The current and the new password are required!');
+			};
+
+			var authorization = args.req.headers.authorization;
+			var hasToken = typeof (authorization) != 'undefined' && authorization != null && authorization != '' && authorization != 'null' && authorization != 'undefined';
+
 			var myModule = new dal.module();
-			myModule.auth.changepassword(args)
+			var identify;
+
+			if (hasToken) {
+				body.scope = args.req.originalUrl;
+				identify = myModule.auth.validate(args)
+					.then(() => {
+						if (body.header.userId == null || body.header.userId === '') {
+							return Promise.reject('A token needs header.userId!');
+						};
+						if (body.userId != null && body.userId !== '' && String(body.userId) != String(body.header.userId)) {
+							return Promise.reject('You can only change your own password!');
+						};
+						args.userId = body.header.userId;
+					});
+			} else {
+				if (body.userId == null || body.userId === '') {
+					return reject(400, 'The user id is required!');
+				};
+				args.userId = body.userId;
+				identify = Promise.resolve();
+			};
+
+			identify
+				.then(() => {
+					var password = tools.encryption.saltHashPassword(body.new);
+					args.password = {
+						'salt': password.salt,
+						'hash': password.hash
+					};
+
+					return myModule.auth.changepassword(args);
+				}, error => {
+					if (typeof (error) == 'string') {
+						return Promise.reject({ 'status': 403, 'message': error });
+					};
+					return Promise.reject({ 'status': 401, 'message': 'Token is not valid for this request!' });
+				})
 				.then(args => {
 					__responder.success(req, res, args.result);
 				}, err => {
+					if (err && typeof (err.status) != 'undefined') {
+						return reject(err.status, err.message);
+					};
 					__responder.error(req, res, err);
 				});
 		},

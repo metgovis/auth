@@ -302,7 +302,14 @@ var module = function () {
 
 			var myModule = new dal.module();
 			myModule.auth.resetpassword(args)
-				.then(emails.resetpassword, null)
+				// Send the email first. Commit the new password only when it was sent; otherwise roll back.
+				.then(args => emails.resetpassword(args).then(
+					sent => sent.commit().then(() => sent),
+					err => {
+						args.rollback();
+						return Q.reject(err);
+					}
+				), null)
 				.then(args => {
 					if (!__settings.production) {
 						args.result.password = args.req.body.password;

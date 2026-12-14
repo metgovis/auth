@@ -1890,10 +1890,6 @@ var module = function () {
 			var err = new ErrorResponse();
 			const transaction = new sql.Transaction(__database);
 
-			transaction.on('commit', result => {
-				deferred.resolve(args);
-			});
-
 			transaction.on('rollback', aborted => {
 				deferred.reject(err);
 			});
@@ -1945,7 +1941,12 @@ var module = function () {
 					return deferred.promise;
 				}, null)
 				.then(res => {
-					transaction.commit();
+					// Task 80 of the support plan: the transaction stays open. The caller commits it only after the
+					// reset email is sent, and rolls it back when the email fails, so the account never
+					// keeps a password that nobody has been sent.
+					args.commit = () => transaction.commit();
+					args.rollback = () => transaction.rollback();
+					deferred.resolve(args);
 				})
 				.catch(err => {
 					transaction.rollback();

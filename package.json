@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "mocha",
-    "test:mock": "node --test test/mock/change-password.mock.test.js",
+    "test:mock": "node --test test/mock/change-password.mock.test.js test/mock/reset-password.mock.test.js",
     "start": "NODE_ENV=production node index.js"
   },
   "repository": {

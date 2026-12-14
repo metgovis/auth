@@ -304,11 +304,20 @@ var module = function () {
 			myModule.auth.resetpassword(args)
 				// Send the email first. Commit the new password only when it was sent; otherwise roll back.
 				.then(args => emails.resetpassword(args).then(
-					sent => sent.commit().then(() => sent),
-					err => {
-						args.rollback();
+					sent => sent.commit().then(() => sent, commitErr => {
+						console.error(commitErr);
+
+						var err = new ErrorResponse();
+						err.error.errors[0].code = 503;
+						err.error.errors[0].reason = "Unable to save the new password. An unexpected error has occurred.";
+						err.error.errors[0].message = commitErr.message;
+
 						return Q.reject(err);
-					}
+					}),
+					err => args.rollback().then(() => Q.reject(err), rollbackErr => {
+						console.error(rollbackErr);
+						return Q.reject(err);
+					})
 				), null)
 				.then(args => {
 					if (!__settings.production) {

@@ -5,7 +5,11 @@
 const state = {
 	users: [],
 	calls: [],
-	handler: null
+	handler: null,
+	// Transaction log and optional hooks. A test sets onCommit / onRollback to make them fail or wait.
+	txLog: [],
+	onCommit: null,
+	onRollback: null
 };
 
 class Transaction {
@@ -21,12 +25,17 @@ class Transaction {
 		return Promise.resolve();
 	}
 
+	// Like mssql, commit and rollback return a promise.
 	commit() {
+		state.txLog.push('commit');
 		this.handlers.commit.forEach(fn => fn());
+		return state.onCommit ? state.onCommit() : Promise.resolve();
 	}
 
 	rollback() {
+		state.txLog.push('rollback');
 		this.handlers.rollback.forEach(fn => fn());
+		return state.onRollback ? state.onRollback() : Promise.resolve();
 	}
 }
 

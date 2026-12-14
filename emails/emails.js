@@ -107,7 +107,13 @@ exports.welcome = (args) => {
 exports.resetpassword = (args) => {
   var deferred = Q.defer();
   try {
-    const transporter = nodemailer.createTransport(JSON.parse(__settings.smtp));
+    // The reset holds its transaction open until this send ends, so a slow SMTP server must not hold
+    // the password row locks or a pooled connection for the nodemailer defaults (2 min connect, 10 min socket).
+    const transporter = nodemailer.createTransport({
+      ...JSON.parse(__settings.smtp),
+      connectionTimeout: 15000,
+      socketTimeout: 15000,
+    });
 
     transporter.use(
       "compile",

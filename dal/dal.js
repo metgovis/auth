@@ -1890,10 +1890,6 @@ var module = function () {
 			var err = new ErrorResponse();
 			const transaction = new sql.Transaction(__database);
 
-			transaction.on('commit', result => {
-				deferred.resolve(args);
-			});
-
 			transaction.on('rollback', aborted => {
 				deferred.reject(err);
 			});
@@ -1945,7 +1941,12 @@ var module = function () {
 					return deferred.promise;
 				}, null)
 				.then(res => {
-					transaction.commit();
+					// Task 80 of the support plan: the transaction stays open. The caller commits it only after the
+					// reset email is sent, and rolls it back when the email fails, so the account never
+					// keeps a password that nobody has been sent.
+					args.commit = () => transaction.commit();
+					args.rollback = () => transaction.rollback();
+					deferred.resolve(args);
 				})
 				.catch(err => {
 					transaction.rollback();
@@ -1968,10 +1969,46 @@ var module = function () {
 				deferred.reject(err);
 			});
 
+			const fail = (code, message) => {
+				err.error.code = code;
+				err.error.errors[0].code = code;
+				err.error.errors[0].reason = message;
+				err.error.errors[0].message = message;
+			};
+
+			// MET-105: args.userId is set by the BLL (from a validated token, or from the body
+			// when no token is sent). The caller must prove the current password for that user
+			// before anything changes.
 			transaction.begin()
 				.then(res => {
 					return new sql.Request(transaction)
-						.input('userId', args.req.body.userId)
+						.input('userId', args.userId)
+						.execute('v1_Users_Get');
+				}, null)
+				.then(result => {
+					var deferred = Q.defer();
+
+					if (result.returnValue == 1 && result.recordset.length > 0) {
+						var user = unwind(result.recordset[0]);
+						var check = tools.encryption.sha512(args.req.body.old, user.salt);
+
+						if (user.hash && check.hash == user.hash) {
+							deferred.resolve(args);
+						} else {
+							fail(401, 'Password is incorrect!');
+							deferred.reject(err);
+						};
+					} else {
+						// Same answer as a wrong password, so the route does not reveal which user ids exist.
+						fail(401, 'Password is incorrect!');
+						deferred.reject(err);
+					};
+
+					return deferred.promise;
+				}, null)
+				.then(res => {
+					return new sql.Request(transaction)
+						.input('userId', args.userId)
 						.input('salt', args.password.salt)
 						.input('hash', args.password.hash)
 						.execute('v1_Auth_Change_Password');
@@ -1979,13 +2016,15 @@ var module = function () {
 				.then(result => {
 					var deferred = Q.defer();
 
-					if (result.returnValue == 1 && result.recordset.length > 0) {
-						args.result = unwind(result.recordset[0]);
+					// The procedure returns the changed row and then [n]; never return the hash or salt.
+					var counted = (result.recordsets || []).map(o => o[0]).filter(o => o && typeof (o.n) != 'undefined');
+					var n = counted.length > 0 ? counted[0].n : result.recordset.length;
+
+					if (result.returnValue == 1 && n > 0) {
+						args.result = { 'n': n };
 						deferred.resolve(args);
 					} else {
-						err.error.errors[0].code = 503;
-						err.error.errors[0].reason = result.recordset[0].message;
-						err.error.errors[0].message = result.recordset[0].message;
+						fail(503, (result.recordset && result.recordset[0] && result.recordset[0].message) || 'Password was not changed!');
 						deferred.reject(err);
 					};
 
@@ -1995,7 +2034,7 @@ var module = function () {
 					return new sql.Request(transaction)
 						.input('scope', args.req.originalUrl)
 						.input('appId', args.req.body.header.appId)
-						.input('userId', args.req.body.userId)
+						.input('userId', args.userId)
 						.execute('v1_Usage_Add');
 				}, null)
 				.then(result => {
@@ -2004,9 +2043,7 @@ var module = function () {
 					if (result.returnValue == 1 && result.recordset.length > 0) {
 						deferred.resolve(args);
 					} else {
-						err.error.errors[0].code = 503;
-						err.error.errors[0].reason = result.recordset[0].message;
-						err.error.errors[0].message = result.recordset[0].message;
+						fail(503, (result.recordset && result.recordset[0] && result.recordset[0].message) || 'Usage was not recorded!');
 						deferred.reject(err);
 					};
 
@@ -2015,7 +2052,11 @@ var module = function () {
 				.then(res => {
 					transaction.commit();
 				})
-				.catch(err => {
+				.catch(error => {
+					// Keep the real reason. The old handler shadowed err, so callers only saw "General Error".
+					if (error !== err) {
+						fail(503, (error && error.message) || 'General Error');
+					};
 					transaction.rollback();
 				})
 

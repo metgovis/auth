@@ -3,3 +3,5 @@ app/*.*
 app/node_modules
 app/browserlist
 app/e2e
+node_modules
+.env
